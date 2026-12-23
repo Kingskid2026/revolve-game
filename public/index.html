@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Revolve</title>
+  <link rel="preload" href="/fonts/yuji-syuku-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/zen-kaku-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/ui/wordmark.webp" as="image" fetchpriority="high">
+  <link rel="preload" href="/ui/coil.webp" as="image">
+  <link rel="preload" href="/ui/ink.webp" as="image">
+  <link rel="preload" href="/ui/stroke-red.webp" as="image">
+  <style>
+    @font-face { font-family: 'Yuji Syuku'; src: url('/fonts/yuji-syuku-latin.woff2') format('woff2'); font-display: swap; }
+    @font-face { font-family: 'Yuji Seal'; src: url('/fonts/yuji-syuku-seal.woff2') format('woff2'); font-display: block; }
+    @font-face { font-family: 'Zen Kaku'; font-weight: 500; src: url('/fonts/zen-kaku-500-latin.woff2') format('woff2'); font-display: swap; }
+    @font-face { font-family: 'Zen Kaku'; font-weight: 700; src: url('/fonts/zen-kaku-700-latin.woff2') format('woff2'); font-display: swap; }
+
+    :root {
+      --ink: #0e0d15;
+      --paper: #efe7d3;
+      --paper-dim: #c9c1ad;
+      --vermilion: #e0452a;
+      --line: #3ff2ff;
+      --line-other: #ff9a50;
+      --lantern: #ffb45c;
+      --danger: #ff3cb8;
+      --edge: 1px 0 0 var(--ink), -1px 0 0 var(--ink), 0 1px 0 var(--ink), 0 -1px 0 var(--ink), 1px 1px 0 var(--ink), -1px -1px 0 var(--ink), 1px -1px 0 var(--ink), -1px 1px 0 var(--ink), 0 2px 6px rgba(14, 13, 21, 0.55);
+      --brush: url('/ui/brush.webp');
+      --sign: 'Yuji Syuku', 'Hiragino Mincho ProN', 'Noto Serif', Georgia, serif;
+      --text: 'Zen Kaku', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--ink);
+      color: var(--paper);
+      font-family: var(--text);
+      font-weight: 500;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #game { position: fixed; inset: 0; }
+    #game canvas { display: block; }
+    .hidden { display: none !important; }
+
+    #labels, #markers, #vignette, #banner, #zone-card, #crosshair, #prompt, #flash, #sealed { pointer-events: none; }
+    #hud { position: absolute; inset: 0; pointer-events: none; }
+    body.paused #prompt, body.paused #sealed, body.paused #flash, body.paused #banner, body.paused #line, body.paused #big-line { visibility: hidden; }
+    body.ended #line, body.ended #big-line { display: none !important; }
+    body:not(.playing) #hud, body:not(.playing) #crosshair, body:not(.playing) #markers, body:not(.playing) #labels, body:not(.playing) #prompt { opacity: 0; }
+    #hud, #crosshair, #markers, #prompt, #flash, #sealed, #zone-card { transition: opacity 500ms; }
+    body.opening #hud, body.opening #crosshair, body.opening #markers, body.opening #labels, body.opening #prompt { opacity: 0; }
+    body.moment #hud, body.moment #crosshair, body.moment #markers, body.moment #labels, body.moment #prompt, body.moment #sealed, body.moment #flash, body.moment #zone-card, body.moment #line { opacity: 0 !important; }
+    body.ended #hud, body.ended #crosshair, body.ended #markers, body.ended #labels, body.ended #prompt, body.ended #flash, body.ended #zone-card, body.ended #banner { display: none; }
+
+    /* ---- the slip of paper: everything the game tells you to do ---- */
+    /* Baked ahead of time. The torn edge lands on the box's own edge; the sheet's image
+       runs 6px past it for the tear and its shadow. Nothing here filters or blurs the canvas. */
+    .slip, .paper-button {
+      border: 4px solid transparent;
+      border-image: url('/ui/paper.webp') 40 fill / 20px / 6px round;
+      background: var(--paper) padding-box;
+      color: var(--ink);
+    }
+    .key {
+      display: inline-block;
+      min-width: 1.05em;
+      padding: 0 3px;
+      margin: 0 1px;
+      border: 3px solid transparent;
+      border-image: url('/ui/key-ink.webp') 10 fill / 5px / 1px round;
+      background: var(--ink) padding-box;
+      color: var(--paper);
+      font-weight: 700;
+      font-size: 0.9em;
+      line-height: 1.2;
+      text-align: center;
+      vertical-align: 1px;
+    }
+    /* On ink, a key is a chip of the paper. */
+    .ink .key, #gear .key, #sound-toggle .key {
+      border-image-source: url('/ui/key-paper.webp');
+      background-color: var(--paper);
+      color: var(--ink);
+    }
+    .mouse { display: inline-block; width: 15px; height: 22px; vertical-align: -5px; margin: 0 2px; }
+
+    #prompt {
+      position: absolute;
+      left: 50%;
+      bottom: 15vh;
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: 80vw;
+    }
+    #prompt .slip {
+      position: relative;
+      padding: 9px 20px 10px;
+      font-size: 18px;
+      font-weight: 700;
+      text-align: center;
+      line-height: 1.45;
+    }
+    #prompt .sub { display: block; font-size: 14px; font-weight: 500; color: #3b3944; line-height: 1.35; }
+    #prompt.in { animation: slip-in 240ms cubic-bezier(0.2, 0.9, 0.3, 1.1) both; }
+    #prompt.out { animation: slip-out 320ms ease-in both; }
+    #prompt.out .slip::after { content: ''; position: absolute; left: 8px; right: 8px; top: calc(50% - 6px); height: 12px; background: url('/ui/stroke-red.webp') center / 100% 100% no-repeat; transform-origin: left; animation: strike-through 160ms ease-out both; }
+    @keyframes slip-in { from { opacity: 0; transform: translate(-50%, 12px) rotate(-1deg); } to { opacity: 1; transform: translate(-50%, 0); } }
+    @keyframes slip-out { 0%, 45% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, -14px); } }
+    @keyframes strike-through { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+    /* ---- what you carry ---- */
+    #gear { position: absolute; left: 22px; bottom: 20px; isolation: isolate; }
+    /* A low dark place in the corner, laid on with the brush, so the kit reads on any sky. */
+    #gear::before { content: ''; position: absolute; z-index: -1; left: -30px; right: -74px; top: -24px; bottom: -22px; background: url('/ui/wash.webp') left center / 100% 100% no-repeat; }
+    #kit { display: flex; align-items: flex-end; gap: 18px; }
+    #rounds { display: flex; gap: 4px; align-items: flex-end; }
+    #rounds svg { display: block; width: 15px; height: 34px; overflow: visible; }
+    #rounds .bolt { fill: var(--line); stroke: var(--ink); stroke-width: 1.6; paint-order: stroke; stroke-linejoin: round; }
+    #rounds .spent .bolt { fill: rgba(14, 13, 21, 0.5); stroke: #8d8778; stroke-width: 1; }
+    body.slot1 #rounds .bolt { fill: var(--line-other); }
+    body.slot1 #rounds .spent .bolt { fill: rgba(14, 13, 21, 0.4); }
+    #rounds.none .bolt { stroke: var(--vermilion); stroke-width: 1.5; }
+    #bones { display: flex; gap: 7px; align-items: center; font-family: var(--sign); font-size: 29px; line-height: 1; }
+    #bones svg { width: 30px; height: 16px; overflow: visible; }
+    #bones svg path { fill: var(--paper); stroke: var(--ink); stroke-width: 1.6; paint-order: stroke; }
+    #reload-key { font-size: 14px; font-weight: 700; padding: 0 6px 1px; align-self: center; text-shadow: none; }
+    #reload-key.busy { opacity: 0.55; }
+    .pulse { animation: pulse 360ms ease-out; }
+    @keyframes pulse { 0% { transform: scale(1.3); filter: brightness(1.6); } 100% { transform: scale(1); filter: none; } }
+    /* A bar is one stroke: a dark trough cut by hand, the paint in it, and dry bristle over both. */
+    .bar { position: relative; height: 9px; background: #2a2b3e; overflow: hidden; clip-path: polygon(0.8% 12%, 34% 0, 71% 8%, 99.4% 0, 100% 46%, 99% 92%, 62% 100%, 28% 90%, 0 100%, 1.4% 52%); }
+    .bar::after { content: ''; position: absolute; inset: 0; background: url('/ui/bar.webp') left center / 100% 100%; pointer-events: none; }
+    .bar > i { display: block; height: 100%; background: var(--paper); transform-origin: left; transition: transform 140ms ease-out; }
+    .bar.low > i { background: var(--vermilion); }
+    #hp-bar { width: 214px; height: 11px; margin-top: 10px; }
+    #team-list { margin-top: 8px; display: grid; gap: 3px; }
+    .mate { display: grid; grid-template-columns: auto 90px; gap: 9px; align-items: center; justify-content: start; font-size: 13px; }
+    .mate .who { white-space: nowrap; font-weight: 700; }
+    .mate.s0 .who { color: var(--line); }
+    .mate.s1 .who { color: var(--line-other); }
+    .mate .bar { height: 7px; }
+    .tag { margin-left: 6px; font-weight: 700; color: #ff7a5c; }
+
+    /* ---- where you are ---- */
+    .ink {
+      border: 4px solid transparent;
+      border-image: url('/ui/ink.webp') 40 fill / 20px / 6px round;
+      background: #14141f padding-box;
+      color: var(--paper);
+    }
+    /* Titles are lettered with a dry brush. Small text stays plain and solid. */
+    .dry {
+      background: var(--paper) url('/ui/dry.webp') 0 0 / 128px 64px;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    #objective { position: absolute; left: 18px; top: 14px; padding: 4px 22px 7px 12px; transform-origin: left top; }
+    #objective-name { font-family: var(--sign); font-size: 25px; letter-spacing: 0.06em; line-height: 1.2; }
+    #objective-hint { font-size: 23px; font-weight: 700; margin-top: 2px; color: #fbf6e8; }
+    #objective.pulse { animation: objpulse 900ms ease-out; }
+    #objective::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: -9px; height: 14px; background: url('/ui/stroke-red.webp') center / 100% 100% no-repeat; opacity: 0; }
+    #objective.pulse::after { animation: objstroke 900ms ease-out; }
+    @keyframes objpulse { 0% { transform: scale(1.18); } 100% { transform: scale(1); } }
+    @keyframes objstroke { 0% { opacity: 1; } 60% { opacity: 0.9; } 100% { opacity: 0; } }
+    /* ---- done / next: the slip that says what to do now ---- */
+    #next-cue { position: absolute; left: 50%; top: 6%; transform: translateX(-50%); padding: 3px 28px 7px; text-align: center; opacity: 0; pointer-events: none; white-space: nowrap; max-width: 90vw; }
+    #next-cue.show { animation: nextcue 3200ms ease-out; }
+    #next-done { font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--paper-dim); }
+    #next-done::before { content: 'DONE: '; }
+    #next-do { font-family: var(--sign); font-size: clamp(26px, 3vw, 42px); letter-spacing: 0.05em; line-height: 1.2; }
+    @keyframes nextcue { 0% { opacity: 0; transform: translateX(-50%) translateY(-10px); } 10% { opacity: 1; transform: translateX(-50%); } 85% { opacity: 1; } 100% { opacity: 0; } }
+    body.moment #next-cue, body.paused #next-cue { visibility: hidden; }
+    body.ended #next-cue { display: none; }
+
+    #invite {
+      position: absolute;
+      right: 18px;
+      top: 14px;
+      padding: 3px 10px 4px 14px;
+      text-align: right;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+    #room-code { font-family: var(--text); font-weight: 700; letter-spacing: 0.14em; }
+
+    #minimap { position: absolute; right: 18px; top: 84px; padding: 2px; line-height: 0; }
+    #minimap canvas { display: block; }
+    @media (max-height: 560px) { #minimap { display: none; } }
+
+    #boss { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); width: min(420px, 40vw); text-align: center; font-family: var(--sign); font-size: 22px; letter-spacing: 0.08em; isolation: isolate; }
+    #boss::before { content: ''; position: absolute; z-index: -1; left: -54px; right: -54px; top: -14px; bottom: -14px; background: var(--brush) center / 100% 100% no-repeat; }
+    #boss-plates { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; margin-top: 4px; }
+    #boss-plates .bar { height: 11px; }
+    #boss-plates .bar > i { background: var(--danger); }
+
+    /* ---- the crosshair ---- */
+    #crosshair { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; }
+    #crosshair svg { display: block; width: 100%; height: 100%; overflow: visible; }
+    #crosshair .under { fill: none; stroke: var(--ink); stroke-width: 3.8; }
+    #crosshair .over { fill: none; stroke: var(--paper); stroke-width: 1.8; }
+    #crosshair .dot { fill: var(--paper); stroke: var(--ink); stroke-width: 1.3; }
+    #crosshair .ring { opacity: 0; transform-origin: 26px 26px; transform: scale(1.5); transition: opacity 70ms, transform 90ms ease-out; }
+    #crosshair .ticks { opacity: 0.95; }
+    #crosshair.live .ring { opacity: 1; transform: scale(1); }
+    #crosshair.live .ticks { opacity: 0; }
+    #crosshair.live .ring .over { stroke: var(--line); stroke-width: 2.6; }
+    body.slot1 #crosshair.live .ring .over { stroke: var(--line-other); }
+    #crosshair.live .dot { fill: var(--line); }
+    body.slot1 #crosshair.live .dot { fill: var(--line-other); }
+    #crosshair .lock { opacity: 0; transform-origin: 26px 26px; transform: scale(0.6); transition: opacity 70ms, transform 110ms ease-out; }
+    #crosshair.hook .lock { opacity: 1; transform: scale(1); animation: lock-spin 1.6s linear infinite; }
+    #crosshair.hook .lock .under { stroke-width: 6; stroke-dasharray: 14 8; }
+    #crosshair.hook .lock .over { stroke: var(--line); stroke-width: 3; stroke-dasharray: 14 8; }
+    #crosshair.hook .ring { opacity: 1; transform: scale(1); }
+    #crosshair.hook .ticks { opacity: 0; }
+    #crosshair.hook .ring .under { stroke-width: 6; }
+    #crosshair.hook .ring .over { stroke: var(--line); stroke-width: 3.6; }
+    #crosshair.hook .dot { fill: var(--line); }
+    #crosshair.hook svg { filter: drop-shadow(0 0 5px var(--line)); }
+    @keyframes lock-spin { to { transform: rotate(90deg); } }
+    #crosshair.empty .ticks .over { stroke: var(--vermilion); }
+    #crosshair.empty .dot { fill: var(--vermilion); }
+
+    /* ---- markers in the world ---- */
+    #markers { position: absolute; inset: 0; overflow: hidden; }
+    .mk { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
+    .mk i { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; }
+    .mk svg { display: block; width: 100%; height: 100%; overflow: visible; }
+    .mk svg * { stroke: var(--ink); stroke-width: 1.5; paint-order: stroke; stroke-linejoin: round; }
+    .mk b { position: absolute; left: 0; top: 12px; transform: translateX(-50%); font-size: 12px; font-weight: 700; white-space: nowrap; text-shadow: var(--edge); }
+    .mk .arrow { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; display: none; text-decoration: none; }
+    .mk.off .arrow { display: block; }
+    .mk.lantern svg * { fill: var(--lantern); stroke-width: 2.2; }
+    .mk.lantern i { left: -17px; top: -17px; width: 34px; height: 34px; filter: drop-shadow(0 0 7px var(--lantern)); animation: lantern-beat 1100ms ease-in-out infinite; }
+    .mk.lantern b { top: 20px; font-size: 16px; color: var(--lantern); }
+    @keyframes lantern-beat { 0%, 100% { transform: scale(0.9); } 50% { transform: scale(1.15); } }
+    .mk.hook svg *, .mk.hookfar svg * { fill: var(--line); stroke-width: 2.4; }
+    .mk.hook i { left: -26px; top: -26px; width: 52px; height: 52px; filter: drop-shadow(0 0 8px var(--line)); animation: hook-point 900ms ease-in-out infinite; }
+    .mk.hookfar i { left: -18px; top: -18px; width: 36px; height: 36px; filter: drop-shadow(0 0 6px var(--line)); animation: hook-point 900ms ease-in-out infinite 300ms; }
+    .mk.hook b, .mk.hookfar b { color: var(--line); font-size: 14px; top: 28px; }
+    .mk.hookfar b { top: 20px; font-size: 12px; }
+    @keyframes hook-point { 0%, 100% { transform: scale(0.8); opacity: 0.8; } 50% { transform: scale(1.18); opacity: 1; } }
+    .mk.plate svg * { fill: var(--danger); }
+    .mk.plate i { left: -11px; top: -11px; width: 22px; height: 22px; }
+    .mk.bone i { left: -13px; top: -7px; width: 26px; height: 14px; }
+    .mk.bone svg * { fill: var(--paper); }
+    .mk.drone svg * { fill: var(--danger); }
+    .mk.mate.s0 svg * { fill: var(--line); }
+    .mk.mate.s1 svg * { fill: var(--line-other); }
+    .mk.off b { display: none; }
+    .mk.hook.off b { display: block; }
+    .mk.hookfar { opacity: 0.85; }
+
+    .label {
+      position: absolute;
+      left: 0;
+      top: 0;
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      padding: 2px 13px 3px;
+      background: var(--brush) center / 100% 100% no-repeat;
+      will-change: transform;
+    }
+    .label.s0 { color: var(--line); }
+    .label.s1 { color: var(--line-other); }
+
+    /* ---- big moments ---- */
+    #vignette { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 62%, rgba(224, 69, 42, 0.42) 100%); pointer-events: none; }
+    #vignette.hurt { animation: hurt 450ms ease-out; }
+    #storm-edge { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity 1s linear; background: radial-gradient(ellipse at center, transparent 30%, rgba(11, 12, 22, 0.62) 62%, rgba(11, 12, 22, 0.96) 90%); }
+    #boss-storm { height: 5px; margin-top: 5px; }
+    #boss-storm.hidden { display: none; }
+    #boss-storm > i { background: var(--paper); transition: transform 1s linear; }
+    /* ---- the old inscriptions: brush on a stroke of ink, so they read on any sky ---- */
+    #line, #big-line { position: absolute; left: 50%; transform: translateX(-50%); width: max-content; max-width: 84vw; font-family: var(--sign); color: var(--paper); text-align: center; pointer-events: none; display: none; }
+    #line.on, #big-line.on { display: block; }
+    #line span, #big-line span { position: relative; display: block; text-shadow: 0 1px 2px rgba(14, 13, 21, 0.9); }
+    #line::before, #big-line::before { content: ''; position: absolute; inset: 0; background: var(--brush) center / 100% 100% no-repeat; }
+    #line { top: 33%; padding: 0.62em 2.6em 0.7em; font-size: clamp(19px, 1.9vw, 27px); letter-spacing: 0.035em; line-height: 1.3; }
+    #big-line { top: 25%; padding: 0.56em 2.4em 0.64em; font-size: clamp(26px, 3vw, 46px); letter-spacing: 0.04em; line-height: 1.2; }
+    /* ---- who's speaking ---- */
+    #line[data-who="rook"], #big-line[data-who="rook"] { color: var(--line); }
+    #line[data-who="kite"], #big-line[data-who="kite"] { color: var(--line-other); }
+    #line.small { top: 26%; font-size: clamp(16px, 1.45vw, 21px); }
+    body.ended #line[data-who="rook"].on, body.ended #line[data-who="kite"].on { display: block !important; top: 78%; left: 27%; max-width: 48vw; }
+    /* ---- the opening ---- */
+    #opening { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 20; display: block; }
+    #opening-skip { position: fixed; left: 6.4vw; bottom: 3.6vh; z-index: 21; color: var(--ink); font-size: 15px; font-weight: 700; opacity: 0.8; transition: opacity 180ms; pointer-events: none; }
+    #opening-skip.gone { opacity: 0; }
+    @keyframes hurt { 0% { opacity: 1; } 100% { opacity: 0; } }
+    #banner {
+      position: absolute;
+      left: 50%;
+      top: 27%;
+      transform: translate(-50%, -50%);
+      padding: 8px 24px 9px;
+      font-size: 20px;
+      font-weight: 700;
+      text-align: center;
+      white-space: pre-line;
+    }
+    #banner:empty { display: none; }
+    #zone-card { position: absolute; left: 0; right: 0; top: 19%; text-align: center; opacity: 0; font-family: var(--sign); }
+    #zone-card.show { animation: card 3000ms ease-out; }
+    #zone-card .caption { font-family: var(--text); font-size: 15px; letter-spacing: 0.04em; text-shadow: var(--edge); }
+    #zone-card .name { display: inline-block; padding: 0.22em 1.5em 0.3em; background: var(--brush) center / 100% 100% no-repeat; font-size: 54px; letter-spacing: 0.1em; line-height: 1.15; }
+    #zone-card .name:empty { display: none; }
+    @supports (background-clip: text) or (-webkit-background-clip: text) {
+      #zone-card .name { background-image: url('/ui/dry.webp'), var(--brush); background-size: 128px 64px, 100% 100%; background-repeat: repeat, no-repeat; background-position: 0 0, center; -webkit-background-clip: text, border-box; background-clip: text, border-box; color: transparent; }
+    }
+    @keyframes card {
+      0% { opacity: 0; transform: translateY(8px); }
+      12% { opacity: 1; transform: translateY(0); }
+      78% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    #sealed { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); padding: 5px 18px 6px; font-size: 16px; font-weight: 700; white-space: nowrap; }
+    #flash { position: absolute; left: 50%; top: 64%; transform: translateX(-50%); width: max-content; max-width: 80vw; padding: 0.42em 2.2em 0.5em; text-align: center; font-size: 19px; font-weight: 700; opacity: 0; background: var(--brush) center / 100% 100% no-repeat; }
+    #flash:empty { background: none; }
+    #flash.show { animation: flash 2600ms ease-out; }
+    @keyframes flash { 0% { opacity: 0; } 8% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
+
+    /* ---- click to play ---- */
+    #resume {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(14, 13, 21, 0.5);
+      cursor: pointer;
+      text-align: center;
+    }
+    #resume-sheet { display: flex; flex-direction: column; align-items: center; padding: 12px 40px 16px; max-height: calc(100vh - 40px); box-sizing: border-box; transform: rotate(-0.5deg); }
+    #resume h2 { margin: 0 0 12px; font-family: var(--sign); font-weight: 400; font-size: clamp(40px, 5.4vw, 66px); letter-spacing: 0.08em; line-height: 1.1; }
+    #resume dl { display: grid; grid-template-columns: auto auto; gap: 6px 14px; margin: 0 0 18px; font-size: 15px; text-align: left; }
+    #resume dt { text-align: right; }
+    #resume dd { margin: 0; color: #2c2a35; align-self: center; }
+    #resume-invite { cursor: auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; font-size: 14px; color: #3b3944; }
+    #resume-link { padding: 3px 0; color: var(--ink); font-weight: 700; border-bottom: 1px solid #6c6858; user-select: text; -webkit-user-select: text; }
+    #resume-note { margin-top: 14px; max-width: 34em; font-size: 13px; color: #3b3944; }
+
+    button { font: inherit; }
+    /* A slip that takes a stroke of vermilion when you reach for it. */
+    .paper-button {
+      appearance: none;
+      position: relative;
+      isolation: isolate;
+      font-weight: 700;
+      cursor: pointer;
+      transition: color 90ms, transform 90ms;
+    }
+    .paper-button::before { content: ''; position: absolute; z-index: -1; inset: -1px -3px; background: url('/ui/stroke-red.webp') center / 100% 100% no-repeat; opacity: 0; transition: opacity 110ms; }
+    .paper-button:hover, .paper-button:focus-visible { color: #fbf6e8; outline: none; }
+    .paper-button:hover::before, .paper-button:focus-visible::before { opacity: 1; }
+    .paper-button:active { transform: translateY(1px); }
+    #copy-link { padding: 2px 12px 3px; font-size: 14px; }
+    /* The one thing to do on a page: not a slip, a stroke of vermilion with the word in it. */
+    #create, #again, #retry {
+      white-space: nowrap;
+      border: 0;
+      border-image: none;
+      background: none;
+      color: #fff7e6;
+      font-family: var(--sign);
+      font-weight: 400;
+      letter-spacing: 0.08em;
+    }
+    #create::before, #again::before, #retry::before { inset: -6% -2%; opacity: 1; transition: transform 160ms ease-out; }
+    #create:hover::before, #create:focus-visible::before, #again:hover::before, #again:focus-visible::before, #retry:hover::before, #retry:focus-visible::before { transform: scaleX(1.05) scaleY(1.08); }
+    #create:focus-visible, #again:focus-visible, #retry:focus-visible { text-decoration: underline; text-underline-offset: 0.18em; text-decoration-thickness: 2px; }
+
+    /* ---- the end ---- */
+    #veil { position: absolute; inset: 0; background: var(--ink); opacity: 0; pointer-events: none; }
+    #veil.fall { animation: veil 2600ms ease-out; }
+    #veil.wipe { animation: veil-wipe 520ms ease-out; }
+    #veil.pull { animation: veil-pull 1500ms ease-in-out; }
+    @keyframes veil-pull { 0% { opacity: 0; } 42% { opacity: 0; } 52% { opacity: 1; } 62% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes veil-wipe { 0% { opacity: 0.92; } 100% { opacity: 0; } }
+    @keyframes veil { 0% { opacity: 1; } 35% { opacity: 1; } 100% { opacity: 0; } }
+    #ending { position: absolute; inset: 0; pointer-events: none; display: none; }
+    body.ended #ending { display: block; }
+    #ending-block { position: absolute; left: 5.4vw; top: 9vh; display: flex; flex-direction: column; align-items: flex-start; }
+    #ending-line { isolation: isolate; position: absolute; left: 7vw; top: 13vh; max-width: 60vw; padding: 0.62em 2.2em 0.72em 1.5em; margin-left: -1.5em; font-family: var(--sign); font-size: clamp(22px, 2.5vw, 36px); letter-spacing: 0.03em; line-height: 1.3; white-space: pre-line; color: var(--paper); opacity: 0; transition: opacity 1.8s ease; }
+    #ending-line::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--brush) center / 100% 100% no-repeat; }
+    #ending.s #ending-line { opacity: 1; }
+    #ending.r #ending-line { opacity: 0; transition-duration: 1.2s; }
+    #ending .wordmark { font-size: clamp(56px, 8.5vw, 112px); opacity: 0; transition: opacity 3.2s ease; }
+    #ending .time { margin: 14px 0 0 -0.4em; padding: 0.3em 1.7em 0.4em; background: var(--brush) center / 100% 100% no-repeat; font-size: 20px; opacity: 0; transition: opacity 2.2s ease; font-variant-numeric: tabular-nums; }
+    #ending .time span { font-family: var(--sign); font-size: 1.25em; letter-spacing: 0.04em; }
+    #ending-stats { width: fit-content; margin: 12px 0 0 0.15em; padding: 8px 26px 12px 20px; opacity: 0; transition: opacity 2.2s ease; transform: rotate(-0.4deg); transform-origin: left top; }
+    #ending-stats.hidden { display: none; }
+    #ending.u #ending-stats { opacity: 1; }
+    #ending-rank { width: fit-content; padding: 0 0.4em 0.2em 0; font-family: var(--sign); font-size: 36px; letter-spacing: 0.06em; line-height: 1.2; background: url('/ui/stroke-red.webp') left bottom / 100% 0.2em no-repeat; }
+    #ending-numbers { display: grid; grid-template-columns: repeat(4, auto); gap: 6px 26px; margin: 10px 0 0; }
+    #ending-numbers div { display: flex; flex-direction: column-reverse; }
+    #ending-numbers dt { font-size: 12.5px; font-weight: 500; color: #3b3944; white-space: nowrap; }
+    #ending-numbers dd { margin: 0; font-family: var(--sign); font-size: 26px; line-height: 1.15; }
+    #ending.hurried .wordmark, #ending.hurried .time, #ending.hurried #again, #ending.hurried #retry, #ending.hurried #ending-stats { transition-duration: 250ms; }
+    #ending-credit { margin: 14px 0 0 -0.6em; padding: 0.5em 2.4em 0.6em 1.6em; font-size: 13px; line-height: 1.4; color: var(--paper); background: var(--brush) center / 100% 100% no-repeat; opacity: 0; transition: opacity 2s ease; }
+    #ending.v #ending-credit { opacity: 1; }
+    #ending-actions { display: flex; align-items: center; gap: 22px; margin: 22px 0 0 0.3em; }
+    #again, #retry { padding: 0.5em 2em 0.56em; font-size: 26px; opacity: 0; transition: opacity 1.6s ease, color 90ms; pointer-events: none; }
+    #retry, #ending.defeat #ending-credit { display: none; }
+    #ending.defeat #retry { display: inline-block; }
+    /* Having lost, the climb from the bottom is the lesser choice: a plain slip. */
+    #ending.defeat #again { border: 4px solid transparent; border-image: url('/ui/paper.webp') 40 fill / 20px / 6px round; background: var(--paper) padding-box; color: var(--ink); font-family: var(--text); font-weight: 700; letter-spacing: 0; padding: 3px 18px 4px; font-size: 15px; }
+    #ending.defeat #again:hover, #ending.defeat #again:focus-visible { color: #fbf6e8; }
+    #ending.defeat #again::before { inset: -1px -3px; opacity: 0; transform: none; }
+    #ending.defeat #again:hover::before, #ending.defeat #again:focus-visible::before { opacity: 1; transform: none; }
+    #ending.v #retry { opacity: 1; pointer-events: auto; }
+    #ending.t .wordmark, #ending.u .time { opacity: 1; }
+    #ending.v #again { opacity: 1; pointer-events: auto; }
+
+    /* ---- the wordmark: painted once, and the o is the Coil, still going round ---- */
+    .wordmark {
+      position: relative;
+      display: block;
+      width: 5.273em;
+      height: 0.918em;
+      margin: 0;
+      font-family: var(--sign);
+      font-weight: 400;
+      line-height: 1;
+      flex: none;
+    }
+    .wordmark .wm { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .wordmark .coil { position: absolute; left: 2.613em; top: 0.451em; width: 0.9em; height: 0.9em; margin: -0.45em 0 0 -0.45em; }
+    .wordmark .coil img { display: block; width: 100%; height: 100%; animation: revolve 36s linear infinite; }
+    @keyframes revolve { to { transform: rotate(360deg); } }
+
+    /* ---- title ---- */
+    #lobby {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 7vh 5.6vw max(5.4vh, 46px);
+      box-sizing: border-box;
+      transition: opacity 500ms ease;
+    }
+    #lobby.leaving { opacity: 0; pointer-events: none; }
+    #lobby .wordmark { font-size: clamp(64px, 11vw, 190px); margin-left: -0.06em; }
+    #lobby-actions { opacity: 0; transition: opacity 400ms; margin: 0 0 0 -0.2vw; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; width: min(440px, 86vw); }
+    body.ready #lobby-actions { opacity: 1; }
+    #create { margin: 0 0 0 -4px; padding: 0.3em 2.2em 0.38em; font-size: clamp(30px, 2.6vw, 46px); }
+    #invited { display: none; margin-left: -0.9em; padding: 0.42em 2.2em 0.5em 1.6em; font-size: 16px; background: var(--brush) center / 100% 100% no-repeat; }
+    #lobby.has-code #invited { display: block; }
+    #invited b { letter-spacing: 0.14em; }
+    /* Everything small sits on one panel of ink, so the painting keeps the page. */
+    #lobby-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: 100%; box-sizing: border-box; padding: 5px 14px 7px 16px; }
+    #codebox { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--paper-dim); }
+    #lobby.has-code #codebox { display: none; }
+    #who { font-size: 14px; line-height: 1.45; }
+    #who .key { font-size: 12px; }
+    #lobby.has-code #who { display: none; }
+    #code {
+      width: 5.2em;
+      padding: 2px 2px 3px;
+      background: transparent;
+      border: 0;
+      border-bottom: 1.5px solid var(--paper-dim);
+      color: var(--paper);
+      font: 700 15px var(--text);
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    #code:focus { border-bottom-color: var(--lantern); }
+    #code::placeholder { color: var(--paper-dim); opacity: 0.75; letter-spacing: 0.2em; }
+    .quiet { appearance: none; background: none; border: 0; padding: 2px 0; color: var(--paper-dim); font-size: 14px; cursor: pointer; }
+    .quiet:hover, .quiet:focus-visible { color: var(--paper); outline: none; text-decoration: underline; text-underline-offset: 3px; }
+    #join { visibility: hidden; font-weight: 700; color: var(--lantern); }
+    #join.on { visibility: visible; }
+    #solo { display: none; }
+    #lobby.has-code #solo { display: inline-block; }
+    #title-keys { position: absolute; right: 4.4vw; bottom: 7vh; margin: 0; padding: 3px 12px 4px 10px; display: grid; grid-template-columns: auto auto; gap: 4px 10px; font-size: 13.5px; opacity: 0; transition: opacity 400ms; }
+    body.ready #title-keys { opacity: 1; }
+    #title-keys dt { text-align: right; }
+    #title-keys dd { margin: 0; align-self: center; }
+    #rooms { display: flex; flex-direction: column; gap: 3px; width: 100%; }
+    #rooms[hidden] { display: none; }
+    #rooms h2 { margin: 0; font: 400 19px var(--sign); letter-spacing: 0.04em; }
+    #room-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 124px; min-height: 2.2em; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--paper-dim) transparent; }
+    #room-list li { display: flex; align-items: center; gap: 12px; padding: 2px 8px 2px 2px; font-size: 14px; flex: none; }
+    #room-list .rc { font-weight: 700; letter-spacing: 0.16em; width: 3.6em; }
+    #room-list .rp { color: var(--paper-dim); width: 2.4em; }
+    #room-list .rs { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #room-list button { padding: 0 12px 1px; font-size: 13px; }
+    #room-list .rfull { color: var(--paper-dim); font-size: 13px; }
+    #room-list .none { padding: 2px 0; color: var(--paper-dim); }
+    /* Who made it, and with what. */
+    #lobby-credit { position: absolute; left: 5.6vw; bottom: 8px; right: 180px; margin: 0; max-width: 62em; font-size: 11px; line-height: 1.35; color: var(--paper); opacity: 0; transition: opacity 400ms; text-shadow: var(--edge); pointer-events: none; }
+    body.ready #lobby-credit { opacity: 0.86; }
+    #status { min-height: 1.3em; font-size: 14px; font-weight: 700; color: #ff9a7c; }
+    #status:empty { display: none; }
+  </style>
+</head>
+<body>
+  <div id="game">
+    <div id="labels"></div>
+    <div id="markers"></div>
+    <div id="vignette"></div>
+    <div id="crosshair" class="far">
+      <svg viewBox="0 0 52 52" aria-hidden="true">
+        <g class="ticks">
+          <path class="under" d="M26 11v5M26 36v5M11 26h5M36 26h5"/>
+          <path class="over" d="M26 11v5M26 36v5M11 26h5M36 26h5"/>
+        </g>
+        <g class="ring">
+          <circle class="under" cx="26" cy="26" r="11"/>
+          <circle class="over" cx="26" cy="26" r="11"/>
+        </g>
+        <g class="lock">
+          <path class="under" d="M26 3 L49 26 L26 49 L3 26 Z"/>
+          <path class="over" d="M26 3 L49 26 L26 49 L3 26 Z"/>
+        </g>
+        <circle class="dot" cx="26" cy="26" r="2"/>
+      </svg>
+    </div>
+    <div id="hud">
+      <div id="storm-edge"></div>
+      <div id="next-cue" class="ink"><div id="next-done"></div><div id="next-do"></div></div>
+      <div id="objective" class="ink">
+        <div id="objective-name" class="dry"></div>
+        <div id="objective-hint"></div>
+      </div>
+      <div id="invite" class="ink">
+        Invite a friend: send them code <span id="room-code">----</span><br>
+        <span id="invite-line"><span class="key">C</span> copies the invite link</span>
+      </div>
+      <div id="minimap" class="ink" aria-label="Map of the climb"></div>
+      <div id="boss" class="hidden">
+        The Coil
+        <div id="boss-plates"></div>
+        <div id="boss-storm" class="bar hidden"><i></i></div>
+      </div>
+      <div id="gear">
+        <div id="kit">
+          <div id="rounds" aria-label="Harpoon rounds"></div>
+          <div id="bones" aria-label="Bones">
+            <svg viewBox="0 0 26 14" aria-hidden="true"><path d="M4 1.5a3 3 0 0 1 3 2.5h12a3 3 0 1 1 3.4 3 3 3 0 1 1-3.4 3H7a3 3 0 1 1-3.4-3A3 3 0 0 1 4 1.5z"/></svg>
+            <span id="bones-count">0</span>
+          </div>
+          <div id="reload-key" class="key hidden">R</div>
+        </div>
+        <div class="bar" id="hp-bar"><i id="hp-fill"></i></div>
+        <div id="team-list"></div>
+      </div>
+    </div>
+    <div id="prompt"></div>
+    <div id="sealed" class="slip hidden"></div>
+    <div id="flash"></div>
+    <div id="zone-card"><div class="name" id="card-name"></div><div class="caption" id="card-index"></div></div>
+    <div id="banner" class="slip"></div>
+    <div id="line"><span></span></div>
+    <div id="big-line"><span></span></div>
+    <div id="veil"></div>
+    <div id="ending">
+      <div id="ending-line"></div>
+      <div id="ending-block">
+        <div class="wordmark" data-wordmark aria-label="Revolve"></div>
+        <p class="time">Climb time <span id="ending-time">0:00</span></p>
+        <div id="ending-stats" class="slip hidden"><div id="ending-rank"></div><dl id="ending-numbers"></dl></div>
+        <div id="ending-actions">
+          <button id="retry" class="paper-button">Try again</button>
+          <button id="again" class="paper-button">Play again</button>
+        </div>
+        <div id="ending-credit">Set in Yuji Syuku and Zen Kaku Gothic New. Drawn with three.js.<br>Music, AI-generated: MiniMax Music 3</div>
+      </div>
+    </div>
+    <div id="resume" class="hidden">
+      <div id="resume-sheet" class="slip">
+      <h2>Click to play</h2>
+      <dl>
+        <dt><span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span></dt><dd>walk</dd>
+        <dt><span class="key">Mouse</span></dt><dd>look</dd>
+        <dt><span class="key">Space</span></dt><dd>jump</dd>
+        <dt><span class="key">Click</span></dt><dd>strike. Keep clicking: three hits chain, the third launches</dd>
+        <dt><span class="key">Hold right-click</span> or <span class="key">Shift</span></dt><dd>harpoon. Let go to drop, keep your speed</dd>
+        <dt><span class="key">Hold Q</span></dt><dd>slingshot. Let go to fire a bone; the longer the stretch, the harder it hits</dd>
+        <dt><span class="key">E</span></dt><dd>dash</dd>
+        <dt><span class="key">V</span></dt><dd>cloak. Tap as a blow lands to turn it away, hold to guard</dd>
+        <dt><span class="key">R</span></dt><dd>reload. One bone makes one round</dd>
+        <dt><span class="key">C</span></dt><dd>copy the invite link</dd>
+      </dl>
+      <div id="resume-invite">
+        <span>Invite a friend</span>
+        <span id="resume-link"></span>
+        <button id="copy-link" class="paper-button">Copy link</button>
+      </div>
+      <div id="resume-note">The climb keeps going while you're here. Harpoon the Coil to ride it. Any roof will hold you.</div>
+      </div>
+    </div>
+  </div>
+  <div id="lobby">
+    <h1 class="wordmark" data-wordmark aria-label="Revolve"></h1>
+    <div id="lobby-actions">
+      <div id="invited">A friend is climbing. Room <b id="invited-code"></b></div>
+      <button id="create" class="paper-button">Play</button>
+      <div id="lobby-panel" class="ink">
+      <div id="who">Play with a friend: start a room, send the link, or pick one below.<br>Alone, Kite climbs with you.</div>
+      <div id="codebox">
+        <label for="code">Have a code?</label>
+        <input id="code" placeholder="····" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button id="join" class="quiet">Join</button>
+      </div>
+      <button id="solo" class="quiet">Start your own climb instead</button>
+      <section id="rooms" aria-label="Rooms open now">
+        <h2>Rooms open now</h2>
+        <ul id="room-list"><li class="none">No rooms open. Start one and send a friend the link.</li></ul>
+      </section>
+      <div id="status" role="status"></div>
+      </div>
+    </div>
+    <dl id="title-keys" class="ink">
+      <dt><span class="key">WASD</span></dt><dd>walk</dd>
+      <dt><span class="key">Space</span></dt><dd>jump</dd>
+      <dt><span class="key">Click</span></dt><dd>strike</dd>
+      <dt><span class="key">Right-click</span></dt><dd>hold to harpoon</dd>
+      <dt><span class="key">Hold Q</span></dt><dd>slingshot</dd>
+      <dt><span class="key">E</span></dt><dd>dash</dd>
+      <dt><span class="key">V</span></dt><dd>cloak</dd>
+      <dt><span class="key">R</span></dt><dd>reload</dd>
+    </dl>
+    <p id="lobby-credit">Made by Kingskid2026 with Claude. The music and voices are AI-generated: MiniMax Music 3 and Qwen3-TTS, run locally.</p>
+  </div>
+  <script>
+    // The wordmark's two paintings. The o is a ring of vertebrae that thin toward the tail,
+    // biting its own head: the Coil, revolving. Baked ahead of time.
+    document.querySelectorAll('[data-wordmark]').forEach(function (el) {
+      el.innerHTML = '<img class="wm" src="/ui/wordmark.webp" alt="" draggable="false"><span class="coil" aria-hidden="true"><img src="/ui/coil.webp" alt="" draggable="false"></span>';
+    });
+  </script>
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+  </script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
